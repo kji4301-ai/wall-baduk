@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>벽바둑</title>
+  <meta name="description" content="말을 움직이고 벽을 세워 더 넓은 땅을 차지하는 2인 보드게임">
+  <meta name="theme-color" content="#f4efe6">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- 로비 -->
+  <main id="lobby" class="lobby" hidden>
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="12" fill="#fffaf2" stroke="#d8cdb9" stroke-width="2"/><path d="M22 6v30M6 42h30M42 22v36" stroke="#2b2622" stroke-width="5" stroke-linecap="round"/><circle cx="14" cy="14" r="6" fill="#d9483b"/><circle cx="50" cy="50" r="6" fill="#2f6bd8"/></svg>
+    </div>
+    <h1>벽바둑</h1>
+    <p class="tagline">말을 움직이고 벽을 세워<br>더 넓은 땅을 차지하세요</p>
+
+    <div class="card">
+      <button id="btn-host" class="btn primary">방 만들기</button>
+      <p class="hint">초대 링크를 상대에게 보내면 다른 기기에서 함께 둘 수 있어요</p>
+      <div class="divider"><span>또는</span></div>
+      <form id="join-form" class="join">
+        <input id="join-code" placeholder="방 코드" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="방 코드">
+        <button class="btn">참가</button>
+      </form>
+    </div>
+
+    <div class="lobby-links">
+      <button id="btn-local" class="btn ghost">한 기기에서 둘이 하기</button>
+      <button id="rules-btn-lobby" class="btn ghost">규칙 보기</button>
+    </div>
+  </main>
+
+  <!-- 게임 -->
+  <main id="game" class="game" hidden>
+    <header class="topbar">
+      <button id="leave" class="icon-btn" aria-label="나가기">←</button>
+      <h2>벽바둑</h2>
+      <button id="rules-btn" class="icon-btn" aria-label="규칙">?</button>
+    </header>
+
+    <div class="players">
+      <div id="chip-0" class="chip p0"><span class="stone"></span><span id="name-0">빨강</span><b id="score-0">0</b></div>
+      <div id="chip-1" class="chip p1"><span class="stone"></span><span id="name-1">파랑</span><b id="score-1">0</b></div>
+    </div>
+
+    <p id="status" class="status" aria-live="polite"></p>
+
+    <div class="board-wrap">
+      <svg id="board" class="board" role="img" aria-label="게임판"></svg>
+    </div>
+
+    <p class="legend">숫자는 벽으로 완전히 둘러싸 확정된 땅의 칸 수예요</p>
+
+    <div class="actions">
+      <button id="rematch" class="btn primary" hidden>다시 하기</button>
+    </div>
+
+    <div id="room-bar" class="room-bar" hidden>
+      <span>방 코드 <b id="room-code"></b></span>
+      <span id="conn" class="conn off">대기 중</span>
+      <button id="copy-link" class="btn small">초대 링크 보내기</button>
+    </div>
+  </main>
+
+  <dialog id="rules" class="rules">
+    <form method="dialog">
+      <h3>규칙</h3>
+      <ol>
+        <li><b>판</b> — 7×7 칸. 빨강과 파랑이 각자 말 4개를 씁니다.</li>
+        <li><b>배치</b> — 각자 말 2개는 정해진 자리에서 시작합니다. 남은 2개는 빨강 → 파랑 → 파랑 → 빨강 순서로 빈 칸에 놓습니다.</li>
+        <li><b>차례</b> — 자기 말 하나를 상하좌우로 0~2칸 옮긴 뒤(벽과 다른 말은 지나갈 수 없음), 그 말이 선 칸의 네 변 중 한 곳에 벽을 세웁니다.</li>
+        <li><b>끝</b> — 벽 때문에 빨강 말과 파랑 말이 같은 구역에 하나도 남지 않으면 게임이 끝납니다.</li>
+        <li><b>점수</b> — 자기 말만 있는 구역의 칸 수를 모두 더합니다. 많은 쪽이 이깁니다. 아무 말도 없는 구역은 누구의 땅도 아닙니다.</li>
+      </ol>
+      <p class="tip">조작: 말 선택 → 이동할 칸 선택 → 벽을 세울 변 선택. Esc 또는 빈 곳을 누르면 취소.</p>
+      <button class="btn primary">확인</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+</body>
+</html>
