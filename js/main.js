@@ -1,9 +1,12 @@
-import { createGame, applyAction, territoryScores } from './engine.js';
+import { createGame, applyAction, applyTimeout, territoryScores, DEFAULT_SETTINGS, TIME_LIMITS, TIMEOUT_RULES } from './engine.js';
 import { createBoard } from './render.js';
 import { hostRoom, joinRoom, randomCode, normalizeCode } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const NAMES = ['빨강', '파랑'];
+const RULE_NAMES = { auto: '자동 착수', pass: '차례 넘김', lose: '시간패' };
+const TIMEOUT_MSG = { auto: '자동으로 두었습니다', pass: '차례를 넘깁니다', lose: '시간패입니다' };
+const SLOW_CONNECT_MS = 15000;
 
 // ---- 앱 상태 ----
 let mode = null;      // 'local' | 'host' | 'guest'
@@ -14,6 +17,39 @@ let roomCode = null;
 let stage = 'piece';
 let connected = false;
 let toastTimer = null;
+let deadline = null;   // 이 기기 시계 기준 마감 시각(ms). null이면 멈춤
+let timerPly = null;   // deadline을 잡은 차례(ply)
+let joinStartedAt = null;
+
+// ---- 로비 설정 ----
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('wallbaduk-settings'));
+    if (TIME_LIMITS.includes(s?.timeLimit) && TIMEOUT_RULES.includes(s?.timeoutRule)) return s;
+  } catch { /* 무시 */ }
+  return { ...DEFAULT_SETTINGS };
+}
+let settings = loadSettings();
+
+function renderSettings() {
+  for (const [id, key] of [['opt-time', 'timeLimit'], ['opt-rule', 'timeoutRule']]) {
+    for (const b of $(id).querySelectorAll('button')) {
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(b.dataset.v === String(settings[key])));
+    }
+  }
+  $('rule-setting').classList.toggle('disabled', settings.timeLimit === 0);
+}
+for (const [id, key, parse] of [['opt-time', 'timeLimit', Number], ['opt-rule', 'timeoutRule', String]]) {
+  $(id).addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    settings = { ...settings, [key]: parse(b.dataset.v) };
+    localStorage.setItem('wallbaduk-settings', JSON.stringify(settings));
+    renderSettings();
+  });
+}
+renderSettings();
 
 const board = createBoard($('board'), {
   onAction: handleLocalAction,
@@ -55,11 +91,65 @@ function canPlay(player) {
 }
 
 function setState(next) {
+  const prev = state;
   state = next;
+  syncTimer();
+  if (next.lastTimeout && next.ply !== prev?.ply) {
+    toast(`${NAMES[next.lastTimeout.player]} 시간 초과 — ${TIMEOUT_MSG[next.lastTimeout.rule]}`);
+  }
   if (mode === 'host') localStorage.setItem(`wallbaduk-host-${roomCode}`, JSON.stringify(state));
   board.update(state, { canPlay });
   renderStatus();
 }
+
+// ---- 제한시간 ----
+const timeLimitMs = () => (state?.settings?.timeLimit ?? 0) * 1000;
+const timerAuthority = () => mode === 'local' || mode === 'host';
+
+/** 방장·한 기기 모드: 차례가 바뀌면 마감 시각을 새로 잡는다. 손님은 방장이 보낸 값을 쓴다. */
+function syncTimer() {
+  if (!timerAuthority()) return;
+  if (!state || state.phase === 'over' || !timeLimitMs() || (mode === 'host' && !connected)) {
+    deadline = null;
+    return;
+  }
+  if (deadline === null || timerPly !== state.ply) {
+    deadline = Date.now() + timeLimitMs();
+    timerPly = state.ply;
+  }
+}
+
+function broadcast() {
+  net?.send({ t: 'state', state, remainingMs: deadline === null ? null : Math.max(0, deadline - Date.now()) });
+}
+
+function renderTimer() {
+  const box = $('timer');
+  const limit = timeLimitMs();
+  box.hidden = !state || !limit || state.phase === 'over';
+  if (box.hidden) return;
+  const paused = deadline === null || (mode !== 'local' && !connected);
+  const remain = deadline === null ? limit : Math.max(0, deadline - Date.now());
+  $('timer-text').textContent = `${Math.ceil(remain / 1000)}초`;
+  $('timer-fill').style.width = `${(remain / limit) * 100}%`;
+  box.className = `timer p${state.turn}${paused ? ' paused' : ''}${!paused && remain <= 10000 ? ' warn' : ''}`;
+}
+
+function tick() {
+  if (timerAuthority() && deadline !== null && state && state.phase !== 'over' && Date.now() >= deadline) {
+    deadline = null;
+    setState(applyTimeout(state));
+    if (mode === 'host') broadcast();
+  }
+  renderTimer();
+  if (mode === 'guest' && !connected && joinStartedAt) {
+    $('status').className = 'status';
+    $('status').textContent = Date.now() - joinStartedAt > SLOW_CONNECT_MS
+      ? '연결이 오래 걸리고 있어요. 두 기기를 같은 Wi‑Fi에 연결해 보세요'
+      : '방에 연결하는 중…';
+  }
+}
+setInterval(tick, 200);
 
 function handleLocalAction(action) {
   if (mode === 'guest') {
@@ -69,7 +159,7 @@ function handleLocalAction(action) {
   try {
     const next = applyAction(state, action, mode === 'host' ? me : null);
     setState(next);
-    if (mode === 'host') net.send({ t: 'state', state: next });
+    if (mode === 'host') broadcast();
     if (next.lastPass !== null && next.lastPass !== undefined) toast(`${NAMES[next.lastPass]}은(는) 둘 곳이 없어 차례를 넘깁니다`);
   } catch (e) {
     toast(e.message);
@@ -83,8 +173,8 @@ function rematch() {
     return;
   }
   const first = state ? 1 - state.first : 0;
-  setState(createGame({ first }));
-  if (mode === 'host') net.send({ t: 'state', state });
+  setState(createGame({ first, settings: state?.settings ?? settings }));
+  if (mode === 'host') broadcast();
 }
 
 // ---- 상태 표시 ----
@@ -109,7 +199,9 @@ function renderStatus() {
     else {
       const w = NAMES[state.winner];
       const mine = mode !== 'local' ? (state.winner === me ? ' — 이겼습니다 🎉' : ' — 졌습니다') : '';
-      text = `${w} 승리! ${a} : ${b}${mine}`;
+      text = state.endReason === 'timeout'
+        ? `${w} 승리! (${NAMES[1 - state.winner]} 시간패)${mine}`
+        : `${w} 승리! ${a} : ${b}${mine}`;
       status.classList.add(`p${state.winner}`);
     }
   } else if (mode !== 'local' && !connected) {
@@ -133,6 +225,11 @@ function renderStatus() {
   }
   status.textContent = text;
 
+  const st = state.settings ?? DEFAULT_SETTINGS;
+  $('settings-summary').textContent = st.timeLimit
+    ? `제한시간 ${st.timeLimit}초 · 시간 초과 시 ${RULE_NAMES[st.timeoutRule]}`
+    : '제한시간 없음';
+  renderTimer();
   $('rematch').hidden = state.phase !== 'over';
   $('room-bar').hidden = mode === 'local';
   if (mode !== 'local') {
@@ -151,7 +248,7 @@ function startLocal() {
   me = null;
   connected = true;
   show('game');
-  setState(createGame());
+  setState(createGame({ settings }));
 }
 
 function startHost(code = randomCode(), saved = null) {
@@ -162,19 +259,21 @@ function startHost(code = randomCode(), saved = null) {
   connected = false;
   setUrl({ host: code });
   show('game');
-  setState(saved ?? createGame());
+  setState(saved ?? createGame({ settings }));
   try {
     net = hostRoom(code, {
       onReady: () => renderStatus(),
       onGuest: () => {
         connected = true;
-        net.send({ t: 'state', state });
+        syncTimer();
+        broadcast();
         toast('상대가 들어왔습니다');
         board.update(state, { canPlay });
         renderStatus();
       },
       onGuestLeft: () => {
         connected = false;
+        syncTimer();
         toast('상대의 연결이 끊어졌습니다');
         board.update(state, { canPlay });
         renderStatus();
@@ -183,9 +282,9 @@ function startHost(code = randomCode(), saved = null) {
         if (msg?.t === 'action') {
           try {
             setState(applyAction(state, msg.action, 1));
-            net.send({ t: 'state', state });
+            broadcast();
           } catch (e) {
-            net.send({ t: 'error', msg: e.message, state });
+            net.send({ t: 'error', msg: e.message, state, remainingMs: deadline === null ? null : Math.max(0, deadline - Date.now()) });
           }
         } else if (msg?.t === 'rematch' && state.phase === 'over') {
           rematch();
@@ -205,6 +304,8 @@ function startGuest(code) {
   roomCode = code;
   connected = false;
   state = null;
+  deadline = null;
+  joinStartedAt = Date.now();
   setUrl({ room: code });
   show('game');
   $('status').textContent = '방에 연결하는 중…';
@@ -220,12 +321,17 @@ function startGuest(code) {
       },
       onClose: () => {
         connected = false;
+        deadline = null;
+        joinStartedAt = Date.now();
         toast('연결이 끊어졌습니다. 다시 연결하는 중…');
         if (state) { board.update(state, { canPlay }); renderStatus(); }
       },
       onMessage: (msg) => {
-        if (msg?.t === 'state') setState(msg.state);
-        else if (msg?.t === 'error') { toast(msg.msg); if (msg.state) setState(msg.state); }
+        if (msg?.t === 'state' || (msg?.t === 'error' && msg.state)) {
+          deadline = msg.remainingMs == null ? null : Date.now() + msg.remainingMs;
+          setState(msg.state);
+        }
+        if (msg?.t === 'error') toast(msg.msg);
       },
       onError: (err) => toast(err.message ?? `연결 오류: ${err.type}`),
     });
@@ -241,6 +347,9 @@ function leave(goLobby = true) {
   mode = null;
   state = null;
   connected = false;
+  deadline = null;
+  timerPly = null;
+  joinStartedAt = null;
   if (goLobby) {
     setUrl({});
     show('lobby');

@@ -184,3 +184,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
   transition: opacity .2s, transform .2s; max-width: calc(100% - 32px); text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- 설정 (로비) ---------- */
+.setting { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.setting-label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.seg { display: flex; background: var(--bg); border-radius: 11px; padding: 3px; gap: 2px; }
+.seg button {
+  flex: 1; border: none; background: transparent; border-radius: 8px;
+  padding: 8px 2px; font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.seg button[aria-checked="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+.setting.disabled { opacity: .4; pointer-events: none; }
+
+/* ---------- 타이머 ---------- */
+.timer { display: flex; align-items: center; gap: 10px; margin-top: -4px; }
+.timer-track { flex: 1; height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; }
+.timer-fill { height: 100%; width: 100%; border-radius: 99px; background: var(--muted); transition: width .2s linear; }
+.timer.p0 .timer-fill { background: var(--p0); }
+.timer.p1 .timer-fill { background: var(--p1); }
+.timer-text { min-width: 3.2em; text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
+.timer.paused .timer-fill { opacity: .35; }
+.timer.warn .timer-text { color: var(--p0-dark); animation: blink .6s ease-in-out infinite; }

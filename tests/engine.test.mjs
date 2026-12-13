@@ -161,3 +161,66 @@ test('무작위 대국 200판이 모두 정상 종료된다', async () => {
     assert.ok(s.scores[0] + s.scores[1] <= SIZE * SIZE);
   }
 });
+
+// ---- 제한시간 ----
+import { applyTimeout, randomAction, DEFAULT_SETTINGS } from '../js/engine.js';
+
+const countWalls = (s) => [...s.hWalls.flat(), ...s.vWalls.flat()].filter((x) => x !== NONE).length;
+function placedWith(settings) {
+  let s = createGame({ settings });
+  for (const [r, c] of [[3, 3], [0, 6], [6, 0], [6, 6]]) s = applyAction(s, { type: 'place', r, c });
+  return s;
+}
+
+test('기본 설정은 90초, 자동 착수', () => {
+  assert.deepEqual(createGame().settings, DEFAULT_SETTINGS);
+  assert.deepEqual(DEFAULT_SETTINGS, { timeLimit: 90, timeoutRule: 'auto' });
+});
+
+test('ply는 모든 진행마다 증가', () => {
+  const s = placedWith({});
+  assert.equal(s.ply, 4);
+  assert.equal(applyTimeout(s).ply, 5);
+});
+
+test('시간 초과 — 자동 착수: 벽이 하나 늘고 차례가 넘어간다', () => {
+  const s = placedWith({ timeoutRule: 'auto' });
+  const t = applyTimeout(s);
+  assert.equal(countWalls(t), 1);
+  assert.equal(t.turn, 1);
+  assert.deepEqual(t.lastTimeout, { player: 0, rule: 'auto' });
+  // 다음 정상 수에서는 시간 초과 표시가 지워진다
+  const n = applyAction(t, randomAction(t));
+  assert.equal(n.lastTimeout, null);
+});
+
+test('시간 초과 — 차례 넘김: 벽 없이 차례만 바뀐다', () => {
+  const s = placedWith({ timeoutRule: 'pass' });
+  const t = applyTimeout(s);
+  assert.equal(countWalls(t), 0);
+  assert.equal(t.turn, 1);
+  assert.equal(t.phase, 'play');
+});
+
+test('시간 초과 — 시간패: 상대가 즉시 승리', () => {
+  const s = placedWith({ timeoutRule: 'lose' });
+  const t = applyTimeout(s);
+  assert.equal(t.phase, 'over');
+  assert.equal(t.winner, 1);
+  assert.equal(t.endReason, 'timeout');
+});
+
+test('배치 단계에서는 규칙과 상관없이 자동 배치', () => {
+  for (const rule of ['pass', 'lose']) {
+    const s = createGame({ settings: { timeoutRule: rule } });
+    const t = applyTimeout(s);
+    assert.equal(t.pieces.length, 5);
+    assert.equal(t.phase, 'place');
+    assert.equal(t.turn, 1);
+  }
+});
+
+test('재대결에도 설정이 유지된다(createGame에 settings 전달)', () => {
+  const s = createGame({ first: 1, settings: { timeLimit: 30, timeoutRule: 'lose' } });
+  assert.deepEqual(s.settings, { timeLimit: 30, timeoutRule: 'lose' });
+});

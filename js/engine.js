@@ -19,10 +19,16 @@ const FIXED = [
 
 const grid = (rows, cols) => Array.from({ length: rows }, () => Array(cols).fill(NONE));
 
-export function createGame({ first = 0 } = {}) {
+export const DEFAULT_SETTINGS = { timeLimit: 90, timeoutRule: 'auto' };
+export const TIME_LIMITS = [0, 30, 60, 90, 120];
+export const TIMEOUT_RULES = ['auto', 'pass', 'lose'];
+
+export function createGame({ first = 0, settings = {} } = {}) {
   const other = 1 - first;
   const state = {
     phase: 'place',
+    settings: { ...DEFAULT_SETTINGS, ...settings },
+    ply: 0, // 시간 초과를 포함한 모든 진행마다 1씩 증가
     first,
     placeOrder: [first, other, other, first],
     placeIndex: 0,
@@ -36,6 +42,7 @@ export function createGame({ first = 0 } = {}) {
     lastPass: null,
     scores: [0, 0],
     winner: null, // 0 | 1 | 'draw'
+    endReason: null, // null | 'separated' | 'stuck' | 'timeout'
   };
   return state;
 }
@@ -158,11 +165,12 @@ export function isSeparated(state) {
   return !computeRegions(state).regions.some((reg) => reg.owner === 'mixed');
 }
 
-function finish(state) {
+function finish(state, reason, winner = null) {
   state.phase = 'over';
+  state.endReason = reason;
   state.scores = territoryScores(state);
   const [a, b] = state.scores;
-  state.winner = a === b ? 'draw' : a > b ? 0 : 1;
+  state.winner = winner ?? (a === b ? 'draw' : a > b ? 0 : 1);
   state.turn = null;
 }
 
@@ -170,8 +178,13 @@ function finish(state) {
 export function applyAction(prev, action, player = null) {
   if (prev.phase === 'over') throw new Error('게임이 끝났습니다');
   if (player !== null && player !== prev.turn) throw new Error('당신의 차례가 아닙니다');
-  const state = clone(prev);
+  const state = applyInner(clone(prev), action);
+  state.ply = (prev.ply ?? 0) + 1;
+  state.lastTimeout = null;
+  return state;
+}
 
+function applyInner(state, action) {
   if (action.type === 'place') {
     if (state.phase !== 'place') throw new Error('배치 단계가 아닙니다');
     const { r, c } = action;
@@ -213,7 +226,7 @@ export function applyAction(prev, action, player = null) {
     state.scores = territoryScores(state);
 
     if (isSeparated(state)) {
-      finish(state);
+      finish(state, 'separated');
       return state;
     }
     const next = 1 - state.turn;
@@ -222,10 +235,52 @@ export function applyAction(prev, action, player = null) {
     } else if (playerCanAct(state, state.turn)) {
       state.lastPass = next; // 상대가 둘 곳이 없어 자동 패스
     } else {
-      finish(state); // 양쪽 모두 둘 수 없음
+      finish(state, 'stuck'); // 양쪽 모두 둘 수 없음
     }
     return state;
   }
 
   throw new Error(`알 수 없는 액션: ${action.type}`);
+}
+
+const pick = (arr, rand) => arr[Math.floor(rand() * arr.length)];
+
+/** 현재 차례 플레이어가 둘 수 있는 수 중 하나를 무작위로 고른다 */
+export function randomAction(state, rand = Math.random) {
+  if (state.phase === 'place') {
+    const empty = [];
+    for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (!pieceAt(state, r, c)) empty.push({ r, c });
+    const { r, c } = pick(empty, rand);
+    return { type: 'place', r, c };
+  }
+  const pieces = state.pieces.filter((p) => p.owner === state.turn && pieceCanAct(state, p.id));
+  const piece = pick(pieces, rand);
+  const to = pick(reachableCells(state, piece.id).filter(({ r, c }) => wallOptions(state, r, c).length), rand);
+  return { type: 'move', pieceId: piece.id, to, wall: pick(wallOptions(state, to.r, to.c), rand) };
+}
+
+/** 현재 차례 플레이어의 시간이 다 됐을 때 settings.timeoutRule에 따라 처리 */
+export function applyTimeout(prev, rand = Math.random) {
+  if (prev.phase === 'over') throw new Error('게임이 끝났습니다');
+  const rule = prev.settings?.timeoutRule ?? DEFAULT_SETTINGS.timeoutRule;
+  const player = prev.turn;
+  // 배치 단계는 규칙과 상관없이 자동 배치 (말 개수를 맞추기 위해)
+  if (rule === 'auto' || prev.phase === 'place') {
+    const state = applyAction(prev, randomAction(prev, rand));
+    state.lastTimeout = { player, rule: 'auto' };
+    return state;
+  }
+  const state = clone(prev);
+  state.ply = (prev.ply ?? 0) + 1;
+  state.lastTimeout = { player, rule };
+  state.lastPass = null;
+  if (rule === 'pass') {
+    state.lastMove = { type: 'timeout', player };
+    state.turn = 1 - player;
+  } else if (rule === 'lose') {
+    finish(state, 'timeout', 1 - player);
+  } else {
+    throw new Error(`알 수 없는 시간 초과 규칙: ${rule}`);
+  }
+  return state;
 }

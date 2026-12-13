@@ -198,7 +198,7 @@ export function createBoard(svg, { onAction, onStage }) {
   return {
     /** opts.canPlay: (player) => boolean */
     update(next, opts = {}) {
-      const turnChanged = !state || next.turn !== state.turn || next.moveCount !== state.moveCount;
+      const turnChanged = !state || next.ply !== state.ply || next.turn !== state.turn;
       state = next;
       if (opts.canPlay) canPlay = opts.canPlay;
       if (turnChanged) sel = null;
